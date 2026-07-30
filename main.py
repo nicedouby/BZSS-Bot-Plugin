@@ -4,33 +4,86 @@ from pathlib import Path
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, register
 
-
 PLUGIN_DIR = Path(__file__).resolve().parent
-BRIDGE_PATH = PLUGIN_DIR / "manual_bridge.py"
 
 
-def _load_bridge_client():
-    spec = util.spec_from_file_location("bzss_bot_plugin.manual_bridge", BRIDGE_PATH)
+def _load_symbol(file_name: str, symbol_name: str):
+    module_path = PLUGIN_DIR / file_name
+    module_name = f"bzss_bot_plugin.{Path(file_name).stem}"
+    spec = util.spec_from_file_location(module_name, module_path)
     if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load bridge client from {BRIDGE_PATH}")
+        raise ImportError(f"Cannot load {symbol_name} from {module_path}")
     module = util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.ManualBridgeClient
+    return getattr(module, symbol_name)
 
 
-ManualBridgeClient = _load_bridge_client()
+ManualBridgeClient = _load_symbol("manual_bridge.py", "ManualBridgeClient")
+EventDeduplicator = _load_symbol("event_deduplicator.py", "EventDeduplicator")
+MatchEndNotificationService = _load_symbol(
+    "notification_service.py", "MatchEndNotificationService"
+)
+BridgeEventListener = _load_symbol(
+    "bridge_event_listener.py", "BridgeEventListener"
+)
 
 
-@register("bzss_bot_plugin", "Antigravity", "BZSS Bot Plugin", "1.4.0")
+@register("bzss_bot_plugin", "Antigravity", "BZSS Bot Plugin", "1.5.0")
 class MyPlugin(Star):
     def __init__(self, context: Context, config=None):
         super().__init__(context)
         self.config = config or {}
         self.bridge = ManualBridgeClient(
-            base_url=self.config.get("base_url", "http://BZSW-Panel.site:12864/api/astrbot"),
-            api_token=self.config.get("api_token", "awfasdaw"),
+            base_url=self.config.get(
+                "base_url", "http://127.0.0.1:12864/api/astrbot"
+            ),
+            api_token=self.config.get("api_token", ""),
             timeout_seconds=self.config.get("timeout_seconds", 10.0),
         )
+        self.deduplicator = EventDeduplicator(
+            limit=self.config.get("event_deduplicate_limit", 500),
+            ttl_hours=self.config.get("event_deduplicate_ttl_hours", 168),
+            logger=self.bridge.log,
+        )
+        self.notification_service = MatchEndNotificationService(
+            self.context,
+            self.config,
+            self.deduplicator,
+            self.bridge,
+        )
+        self.event_listener = BridgeEventListener(
+            self.context,
+            self.config,
+            self.notification_service,
+            self.deduplicator,
+            self.bridge,
+        )
+
+    async def _start_background_services(self):
+        try:
+            await self.deduplicator.load()
+            await self.event_listener.start()
+        except Exception as error:
+            self.bridge.log(
+                "ERROR", f"[bridge] 后台监听器启动失败 error={error}"
+            )
+
+    async def initialize(self):
+        # AstrBot invokes initialize() for both initial load and plugin hot reload.
+        await self._start_background_services()
+
+    @filter.on_astrbot_loaded()
+    async def on_astrbot_loaded(self):
+        # start() is idempotent, so the core-ready hook cannot create a second task.
+        await self._start_background_services()
+
+    async def terminate(self):
+        try:
+            await self.event_listener.stop()
+        except Exception as error:
+            self.bridge.log(
+                "WARN", f"[bridge] 后台监听器关闭失败 error={error}"
+            )
 
     def _sender(self, event: AstrMessageEvent) -> tuple[str, str]:
         qq = str(event.get_sender_id() or "").strip()
@@ -56,6 +109,7 @@ class MyPlugin(Star):
             "   解绑账号.\n"
             "5. /帮助\n"
             "   Show this usage help.\n"
+            "\n对局结束播报由机器人自动推送，无需手动执行命令。\n"
         )
 
     @filter.command("帮助")
@@ -67,9 +121,9 @@ class MyPlugin(Star):
     @filter.command("绑定Steam")
     async def bind_steam(self, event: AstrMessageEvent):
         qq, nickname = self._sender(event)
-        steam64 = self._extract_tail(event.message_str, "bind_steam64")
+        steam64 = self._extract_tail(event.message_str, "绑定Steam")
         if not steam64:
-            yield event.plain_result("Usage: /bind_steam64 <17-digit Steam64>")
+            yield event.plain_result("用法：/绑定Steam <17位 Steam64>")
             return
 
         self.bridge.log("INFO", f"astrbot bind command qq={qq} nickname={nickname} steam64={steam64}")

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import aiohttp
 
 DEFAULT_BASE_URL = "http://127.0.0.1:12864/api/astrbot"
 DEFAULT_TIMEOUT_SECONDS = 10.0
@@ -155,6 +156,146 @@ class ManualBridgeClient:
 
     async def unbind_me(self, qq_number: str, qq_name: str) -> dict[str, Any]:
         return await self.request_json("unbind", "POST", {"qqNumber": clean_text(qq_number), "qqName": clean_text(qq_name)})
+
+    async def send_event_ack(
+        self,
+        event_id: str,
+        event_type: str,
+        received: bool,
+        delivered: bool,
+        targets: list[dict[str, Any]],
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        success_count = sum(1 for target in targets if target.get("ok"))
+        payload = {
+            "eventId": clean_text(event_id),
+            "eventType": clean_text(event_type),
+            "received": bool(received),
+            "delivered": bool(delivered),
+            "successCount": success_count,
+            "failureCount": len(targets) - success_count,
+            "targets": targets,
+            "error": clean_text(error) or None,
+        }
+        return await self._aiohttp_json_request(
+            f"{self.base_url.rstrip('/')}/event-ack",
+            method="POST",
+            payload=payload,
+        )
+
+    async def download_end_snapshot(
+        self,
+        snapshot_id: str,
+        combined: bool = True,
+    ) -> dict[str, Any]:
+        normalized_id = clean_text(snapshot_id)
+        if not normalized_id:
+            return self._response(False, message="snapshot_id is required")
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", normalized_id)[:120]
+        file_path = SNAPSHOT_DIR / f"end_snapshot_{safe_name}.png"
+        encoded_id = urllib.parse.quote(normalized_id, safe="")
+        url = (
+            f"{self.base_url.rstrip('/')}/snapshot/{encoded_id}/image"
+            f"?combined={1 if combined else 0}"
+        )
+        return await self._aiohttp_download_image(url, file_path)
+
+    async def _aiohttp_json_request(
+        self,
+        url: str,
+        *,
+        method: str,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if not self.api_token:
+            self.log("WARN", "api_token missing")
+            return self._response(False, message="API token is not configured.")
+        headers = {
+            "Authorization": f"Bearer {self.api_token}",
+            "Content-Type": "application/json",
+        }
+        timeout = aiohttp.ClientTimeout(total=self.timeout_seconds)
+        self.log("INFO", f"[ack] request {method} {url}")
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.request(
+                    method, url, headers=headers, json=payload
+                ) as response:
+                    raw = await response.text(encoding="utf-8", errors="replace")
+                    body = self._loads(raw)
+                    ok = 200 <= response.status < 300
+                    result = self._response(
+                        ok,
+                        status=response.status,
+                        body=body,
+                    )
+                    if not ok:
+                        result["message"] = raw or f"HTTP {response.status}"
+                    self.log(
+                        "INFO" if ok else "WARN",
+                        f"[ack] response {method} {url} status={response.status}",
+                    )
+                    return result
+        except (aiohttp.ClientError, asyncio.TimeoutError) as request_error:
+            self.log(
+                "WARN",
+                f"[ack] request failed {method} {url} error={request_error}",
+            )
+            return self._response(
+                False,
+                status=0,
+                error=request_error.__class__.__name__,
+                message=str(request_error),
+            )
+
+    async def _aiohttp_download_image(
+        self,
+        url: str,
+        file_path: Path,
+    ) -> dict[str, Any]:
+        if not self.api_token:
+            return self._response(False, message="API token is not configured.")
+        headers = {"Authorization": f"Bearer {self.api_token}"}
+        timeout = aiohttp.ClientTimeout(total=self.timeout_seconds)
+        self.log("INFO", f"request GET {url}")
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(url, headers=headers) as response:
+                    content_type = clean_text(response.headers.get("Content-Type"))
+                    image_bytes = await response.read()
+                    if response.status < 200 or response.status >= 300:
+                        raw = image_bytes.decode("utf-8", errors="replace")
+                        return self._response(
+                            False,
+                            status=response.status,
+                            body=self._loads(raw),
+                            message=raw or f"HTTP {response.status}",
+                        )
+                    if not content_type.lower().startswith("image/"):
+                        raw = image_bytes.decode("utf-8", errors="replace")
+                        return self._response(
+                            False,
+                            status=response.status,
+                            body=self._loads(raw),
+                            message=raw or "response is not an image",
+                        )
+                    file_path.parent.mkdir(parents=True, exist_ok=True)
+                    await asyncio.to_thread(file_path.write_bytes, image_bytes)
+                    return self._response(
+                        True,
+                        status=response.status,
+                        file_path=str(file_path),
+                        content_type=content_type,
+                        size=len(image_bytes),
+                    )
+        except (aiohttp.ClientError, asyncio.TimeoutError) as request_error:
+            self.log("WARN", f"snapshot request failed GET {url} error={request_error}")
+            return self._response(
+                False,
+                status=0,
+                error=request_error.__class__.__name__,
+                message=str(request_error),
+            )
 
     async def download_my_snapshot(self, qq_number: str, qq_name: str) -> dict[str, Any]:
         return await self._download_snapshot(
