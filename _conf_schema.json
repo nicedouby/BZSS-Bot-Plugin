@@ -1,0 +1,61 @@
+{
+  "base_url": {
+    "description": "BZSS Panel AstrBot Bridge HTTP API 地址",
+    "type": "string",
+    "default": "http://127.0.0.1:12864/api/astrbot"
+  },
+  "api_token": {
+    "description": "Panel AstrBot Bridge API Token",
+    "type": "string",
+    "default": "",
+    "hint": "必须与 Panel 中 modules.astrbotBridge.apiToken 相同。",
+    "obvious_hint": true
+  },
+  "timeout_seconds": {
+    "description": "HTTP 与 WebSocket 连接超时秒数",
+    "type": "float",
+    "default": 10.0
+  },
+  "websocket_enabled": {
+    "description": "启用 Panel WebSocket 事件监听",
+    "type": "bool",
+    "default": true
+  },
+  "websocket_url": {
+    "description": "WebSocket 地址（留空时从 base_url 自动生成）",
+    "type": "string",
+    "default": "",
+    "hint": "例如 ws://127.0.0.1:12864/ws/astrbot"
+  },
+  "match_end_notification_enabled": {
+    "description": "启用对局结束主动播报",
+    "type": "bool",
+    "default": true
+  },
+  "match_end_targets": {
+    "description": "对局结束播报目标 UMO 列表",
+    "type": "list",
+    "default": [],
+    "hint": "每项使用完整 UMO，例如 aiocqhttp:GroupMessage:123456789"
+  },
+  "match_end_send_image": {
+    "description": "发送对局结束快照图片（当前版本仅预留）",
+    "type": "bool",
+    "default": false
+  },
+  "event_deduplicate_limit": {
+    "description": "最多保留的去重事件数量",
+    "type": "int",
+    "default": 500
+  },
+  "event_deduplicate_ttl_hours": {
+    "description": "去重事件保留小时数",
+    "type": "float",
+    "default": 168.0
+  },
+  "reconnect_max_seconds": {
+    "description": "WebSocket 最大重连等待秒数",
+    "type": "float",
+    "default": 30.0
+  }
+}

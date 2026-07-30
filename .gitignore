@@ -206,3 +206,9 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 /temp
+
+# BZSS runtime state
+data/processed_events.json
+data/processed_events.json.tmp
+data/processed_events.json.corrupt.*
+logs/
