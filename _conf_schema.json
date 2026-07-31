@@ -36,12 +36,13 @@
     "description": "对局结束播报目标 UMO 列表",
     "type": "list",
     "default": [],
-    "hint": "每项使用完整 UMO，例如 aiocqhttp:GroupMessage:123456789"
+    "hint": "每项使用完整 UMO，例如 default:GroupMessage:123456789"
   },
   "match_end_send_image": {
-    "description": "发送对局结束快照图片（当前版本仅预留）",
+    "description": "发送本次对局结束快照的第一张图片",
     "type": "bool",
-    "default": false
+    "default": false,
+    "hint": "启用后使用事件携带的 snapshotId 下载第一张快照图片；不会使用其他对局的最新快照。"
   },
   "event_deduplicate_limit": {
     "description": "最多保留的去重事件数量",

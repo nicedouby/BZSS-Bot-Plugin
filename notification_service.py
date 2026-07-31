@@ -4,6 +4,9 @@ from collections.abc import Callable
 from typing import Any
 
 
+MATCH_END_MESSAGE = "对局已经结束啦。"
+
+
 def _clean_text(value: object) -> str:
     return str(value or "").strip()
 
@@ -47,45 +50,8 @@ def resolve_event_id(event: object) -> str:
 
 
 def build_match_end_text(event: object) -> str:
-    payload = event if isinstance(event, dict) else {}
-    data = _event_data(payload)
-    simulated = _as_bool(data.get("simulated", payload.get("simulated", False)))
-    server = _clean_text(data.get("serverName") or data.get("serverId"))
-    map_name = _clean_text(data.get("map")) or "未知地图"
-    layer = _clean_text(data.get("layer")) or "未知图层"
-    mode = _clean_text(data.get("mode")) or "未知模式"
-    winner = _clean_text(data.get("winner")) or "结果待确认"
-
-    lines: list[str] = []
-    if simulated:
-        lines.append("【测试消息 / 非真实对局】")
-    lines.extend(
-        [
-            "【BZSS 对局结束】",
-            "",
-            f"服务器：{server or '未知服务器'}",
-            f"地图：{map_name}",
-            f"图层：{layer}",
-            f"模式：{mode}",
-            f"胜利方：{winner}",
-        ]
-    )
-
-    players = data.get("players")
-    if isinstance(players, (int, float)) and not isinstance(players, bool):
-        lines.append(f"参战人数：{int(players)}")
-    elif isinstance(players, str) and players.strip().isdigit():
-        lines.append(f"参战人数：{int(players.strip())}")
-
-    lines.extend(
-        [
-            "",
-            "结束快照已生成。"
-            if _as_bool(data.get("snapshotReady"))
-            else "结束快照正在生成。",
-        ]
-    )
-    return "\n".join(lines)
+    del event
+    return MATCH_END_MESSAGE
 
 
 class MatchEndNotificationService:
@@ -118,12 +84,61 @@ class MatchEndNotificationService:
                 targets.append(target)
         return targets
 
-    def _message_chain(self, text: str):
+    def _message_chain(self, text: str, image_path: str | None = None):
         if self.message_chain_factory is not None:
             return self.message_chain_factory(text)
+
         from astrbot.api.event import MessageChain
 
-        return MessageChain().message(text)
+        chain = MessageChain().message(text)
+        if image_path:
+            chain.file_image(image_path)
+        return chain
+
+    async def _download_snapshot_image(
+        self,
+        event_id: str,
+        snapshot_id: str,
+        snapshot_ready: bool,
+    ) -> str | None:
+        if not _as_bool(self.config.get("match_end_send_image", False), False):
+            return None
+        if not snapshot_ready or not snapshot_id:
+            self._log(
+                "WARN",
+                f"结束快照未就绪，图片发送已跳过 eventId={event_id}",
+            )
+            return None
+
+        try:
+            snapshot = await self.bridge_client.download_end_snapshot(
+                snapshot_id,
+                combined=False,
+                page=0,
+            )
+        except Exception as error:
+            self._log(
+                "ERROR",
+                f"结束快照下载异常 eventId={event_id} snapshotId={snapshot_id} error={error}",
+            )
+            return None
+
+        image_path = _clean_text(snapshot.get("file_path")) if isinstance(snapshot, dict) else ""
+        if image_path:
+            self._log(
+                "INFO",
+                f"结束快照首图下载成功 eventId={event_id} snapshotId={snapshot_id} path={image_path}",
+            )
+            return image_path
+
+        self._log(
+            "ERROR",
+            "结束快照首图下载失败 "
+            f"eventId={event_id} snapshotId={snapshot_id} "
+            f"status={snapshot.get('status') if isinstance(snapshot, dict) else '-'} "
+            f"error={snapshot.get('message') if isinstance(snapshot, dict) else snapshot}",
+        )
+        return None
 
     async def handle_match_finished(self, event: object) -> dict[str, Any]:
         if not _as_bool(self.config.get("match_end_notification_enabled", True), True):
@@ -155,7 +170,6 @@ class MatchEndNotificationService:
                 "snapshotId": snapshot_id,
                 "skipped": "no_targets",
             }
-            # Empty targets are terminal configuration skips, not retryable failures.
             await self.deduplicator.mark_delivered(event_id, result)
             self._log("WARN", f"未配置主动播报目标 eventId={event_id}")
             await self._send_ack(
@@ -167,12 +181,23 @@ class MatchEndNotificationService:
             return {"ok": False, **result}
 
         message = build_match_end_text(event)
+        image_path = await self._download_snapshot_image(
+            event_id,
+            snapshot_id,
+            _as_bool(data.get("snapshotReady", False)),
+        )
         results: list[dict[str, Any]] = []
         for target in targets:
             try:
-                await self.context.send_message(target, self._message_chain(message))
+                await self.context.send_message(
+                    target,
+                    self._message_chain(message, image_path),
+                )
                 target_result = {"target": target, "ok": True, "error": None}
-                self._log("INFO", f"发送成功 eventId={event_id} target={target}")
+                self._log(
+                    "INFO",
+                    f"发送成功 eventId={event_id} target={target} image={'yes' if image_path else 'no'}",
+                )
             except Exception as error:
                 target_result = {
                     "target": target,
@@ -195,6 +220,7 @@ class MatchEndNotificationService:
             "failureCount": failure_count,
             "targets": results,
             "snapshotId": snapshot_id,
+            "imageSent": bool(image_path),
         }
         if delivered:
             await self.deduplicator.mark_delivered(
@@ -240,5 +266,4 @@ class MatchEndNotificationService:
                     f"ACK 失败 eventId={event_id} error={ack.get('message') or ack.get('error')}",
                 )
         except Exception as ack_error:
-            # Delivery is already persisted; ACK failure must never trigger a resend.
             self._log("WARN", f"ACK 异常 eventId={event_id} error={ack_error}")
