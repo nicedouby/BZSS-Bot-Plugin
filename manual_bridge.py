@@ -186,17 +186,22 @@ class ManualBridgeClient:
     async def download_end_snapshot(
         self,
         snapshot_id: str,
-        combined: bool = True,
+        combined: bool = False,
+        page: int | None = 0,
     ) -> dict[str, Any]:
+        """下载指定对局结束快照的首张图片，不回退到其他对局的快照。"""
         normalized_id = clean_text(snapshot_id)
         if not normalized_id:
             return self._response(False, message="snapshot_id is required")
         safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", normalized_id)[:120]
-        file_path = SNAPSHOT_DIR / f"end_snapshot_{safe_name}.png"
+        file_path = SNAPSHOT_DIR / f"end_snapshot_{safe_name}_page_0.png"
         encoded_id = urllib.parse.quote(normalized_id, safe="")
+        query = {"combined": "1" if combined else "0"}
+        if page is not None:
+            query["page"] = str(max(0, int(page)))
         url = (
-            f"{self.base_url.rstrip('/')}/snapshot/{encoded_id}/image"
-            f"?combined={1 if combined else 0}"
+            f"{self.base_url.rstrip('/')}/snapshot/{encoded_id}/image?"
+            f"{urllib.parse.urlencode(query)}"
         )
         return await self._aiohttp_download_image(url, file_path)
 
@@ -217,8 +222,7 @@ class ManualBridgeClient:
         timeout = aiohttp.ClientTimeout(total=self.timeout_seconds)
         self.log("INFO", f"[ack] request {method} {url}")
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.request(
+            async with aiohttp.ClientSession(timeout=timeout) as session:                async with session.request(
                     method, url, headers=headers, json=payload
                 ) as response:
                     raw = await response.text(encoding="utf-8", errors="replace")
