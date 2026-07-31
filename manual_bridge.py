@@ -222,7 +222,8 @@ class ManualBridgeClient:
         timeout = aiohttp.ClientTimeout(total=self.timeout_seconds)
         self.log("INFO", f"[ack] request {method} {url}")
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:                async with session.request(
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.request(
                     method, url, headers=headers, json=payload
                 ) as response:
                     raw = await response.text(encoding="utf-8", errors="replace")
