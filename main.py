@@ -28,7 +28,7 @@ BridgeEventListener = _load_symbol(
 )
 
 
-@register("bzss_bot_plugin", "Antigravity", "BZSS Bot Plugin", "1.6.0")
+@register("bzss_bot_plugin", "Antigravity", "BZSS Bot Plugin", "1.6.1")
 class MyPlugin(Star):
     def __init__(self, context: Context, config=None):
         super().__init__(context)
@@ -99,8 +99,8 @@ class MyPlugin(Star):
     def _help_text(self) -> str:
         return (
             "BZSS Bot Plugin command usage:\n"
-            "1. /绑定Steam\n"
-            "   获取一次性绑定码，然后在游戏聊天输入 /bind <绑定码>.\n"
+            "1. /绑定Steam <17位 Steam64>\n"
+            "   在 QQ 群内直接绑定玩家账号，无需游戏内操作。\n"
             "2. /查询我的信息\n"
             "   查询我的个人信息\n"
             "3. /服务器信息\n"
@@ -121,15 +121,20 @@ class MyPlugin(Star):
     @filter.command("绑定Steam")
     async def bind_steam(self, event: AstrMessageEvent):
         qq, nickname = self._sender(event)
-        self.bridge.log("INFO", f"astrbot binding-code command qq={qq} nickname={nickname}")
-        result = await self.bridge.create_binding_code(qq, nickname)
-        if result.get("ok"):
-            self.bridge.log("INFO", f"astrbot binding-code success qq={qq} nickname={nickname}")
-            yield event.plain_result(self.bridge.format_binding_code_result(result))
+        steam64 = self._extract_tail(event.message_str, "绑定Steam")
+        if not steam64:
+            yield event.plain_result("用法：/绑定Steam <17位 Steam64>")
             return
 
-        self.bridge.log("WARN", f"astrbot binding-code failed qq={qq} nickname={nickname} result={result}")
-        yield event.plain_result(self.bridge.format_error("获取绑定码", result))
+        self.bridge.log("INFO", f"astrbot bind command qq={qq} nickname={nickname} steam64={steam64}")
+        result = await self.bridge.bind_steam(qq, nickname, steam64)
+        if result.get("ok"):
+            self.bridge.log("INFO", f"astrbot bind success qq={qq} nickname={nickname} steam64={steam64}")
+            yield event.plain_result(self.bridge.format_bind_result(qq, nickname, result))
+            return
+
+        self.bridge.log("WARN", f"astrbot bind failed qq={qq} nickname={nickname} steam64={steam64} result={result}")
+        yield event.plain_result(self.bridge.format_error("绑定 Steam", result))
 
     @filter.command("查询我的信息")
     async def query_my_info(self, event: AstrMessageEvent):

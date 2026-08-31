@@ -112,32 +112,31 @@ class MainCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertTrue(callable(getattr(plugin, command_name)))
 
-    async def test_bind_steam_creates_one_time_binding_code(self) -> None:
+    async def test_bind_steam_binds_directly_from_qq_group(self) -> None:
         plugin = self.make_plugin()
         calls = []
 
-        async def create_binding_code(qq, nickname):
-            calls.append((qq, nickname))
+        async def bind_steam(qq, nickname, steam64):
+            calls.append((qq, nickname, steam64))
             return {
                 "ok": True,
-                "body": {"data": {"data": {
-                    "code": "A1B2C3",
-                    "command": "/bind A1B2C3",
-                    "expiresInSeconds": 600,
-                }}},
+                "body": {"data": {"data": {"player": {
+                    "gameName": "Test Player",
+                    "steam64": steam64,
+                }}}},
             }
 
-        plugin.bridge.create_binding_code = create_binding_code
+        plugin.bridge.bind_steam = bind_steam
         outputs = [
             item
-            async for item in plugin.bind_steam(_Event("/绑定Steam"))
+            async for item in plugin.bind_steam(_Event("/绑定Steam 76561198000000000"))
         ]
         self.assertEqual(
             calls,
-            [("123456", "Tester")],
+            [("123456", "Tester", "76561198000000000")],
         )
         self.assertEqual(len(outputs), 1)
-        self.assertIn("/bind A1B2C3", outputs[0])
+        self.assertIn("76561198000000000", outputs[0])
 
     async def test_disabled_listener_lifecycle_is_safe(self) -> None:
         plugin = self.make_plugin()

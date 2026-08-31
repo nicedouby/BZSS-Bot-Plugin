@@ -141,16 +141,6 @@ class ManualBridgeClient:
             },
         )
 
-    async def create_binding_code(self, qq_number: str, qq_name: str) -> dict[str, Any]:
-        return await self.request_json(
-            "binding-code",
-            "POST",
-            {
-                "qqNumber": clean_text(qq_number),
-                "qqName": clean_text(qq_name),
-            },
-        )
-
     async def query_status(self, qq_number: str, qq_name: str, kind: str = "snapshot") -> dict[str, Any]:
         payload: dict[str, Any] = {
             "qqNumber": clean_text(qq_number),
@@ -437,27 +427,6 @@ class ManualBridgeClient:
             player_steam64 = clean_text(player.get("steam64") or "Unknown Steam64")
             return f"Successfully bound {qq_name} ({qq_number}) to {player_name} ({player_steam64})."
         return f"Successfully bound {qq_name} ({qq_number})."
-
-    def format_binding_code_result(self, result: dict[str, Any]) -> str:
-        if not result.get("ok"):
-            return self.format_error("获取绑定码", result)
-        body = result.get("body") if isinstance(result, dict) else {}
-        data = body.get("data") if isinstance(body, dict) else {}
-        payload = data.get("data") if isinstance(data, dict) and isinstance(data.get("data"), dict) else data
-        code = clean_text(payload.get("code")) if isinstance(payload, dict) else ""
-        command = clean_text(payload.get("command")) if isinstance(payload, dict) else ""
-        expires_in = payload.get("expiresInSeconds") if isinstance(payload, dict) else 0
-        if not code:
-            return "获取绑定码失败：面板没有返回有效绑定码。"
-        try:
-            minutes = max(1, int(float(expires_in or 0) / 60))
-        except (TypeError, ValueError):
-            minutes = 10
-        return (
-            f"绑定码：{code}\n"
-            f"请进入游戏服务器，在聊天中输入：{command or f'/bind {code}'}\n"
-            f"绑定码约 {minutes} 分钟内有效，只能使用一次。"
-        )
 
     @staticmethod
     def format_error(action_name: str, result: dict[str, Any]) -> str:
