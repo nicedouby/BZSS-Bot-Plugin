@@ -1,6 +1,6 @@
 name: bzss_bot_plugin
 display_name: BZSS Bot Plugin
-desc: BZSS 战队机器人插件。支持 Steam 绑定、信息查询、解绑和对局结束主动播报。
-version: v1.5.0
+desc: BZSS 战队机器人插件。支持游戏内一次性验证码绑定、玩家信息快照查询、解绑和对局结束主动播报。
+version: v1.6.0
 author: Antigravity
 repo: "https://github.com/nicedouby/BZSS-Bot-Plugin"
